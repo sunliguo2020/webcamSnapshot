@@ -1,7 +1,10 @@
 import logging
 import os
+import sys
 import time
+import argparse
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import quote
 
 import requests
@@ -12,14 +15,27 @@ from requests.auth import HTTPDigestAuth
 from zeep.helpers import serialize_object
 from itertools import groupby
 
-logger = logging.getLogger("camera_logger")
+project_root = Path(__file__).resolve().parents[2]
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
 
+from utils.log_config import setup_logging
+
+logger = logging.getLogger("camera_logger")
 
 def zeep_pythonvalue(self, xmlvalue):
     return xmlvalue
 
 
 def checkPwdAndGetCam(ip, port, usr, pwd):
+    """
+    检查密码是否正确，并返回ONVIFCamera对象和媒体服务对象
+    @param ip: IP地址
+    @param port: 端口号
+    @param usr: 用户名
+    @param pwd: 密码
+    @return: {'cam': ONVIFCamera对象, 'media': 媒体服务对象, 'profiles': 配置文件列表}
+    """
     try:
         cam = ONVIFCamera(ip, port, usr, pwd)
         media = cam.create_media_service()
@@ -105,7 +121,7 @@ class OnvifClient(object):
             logger.debug(f"创建媒体服务：{self.media}")
 
             self.profiles = self.GetProfiles()
-            self.media_profile = self.GetProfiles()[0]  # 获取配置信息
+            self.media_profile = self.profiles[0]  # 获取配置信息
 
             logger.debug(f"slef.GetProfiles:{self.GetProfiles()}")
             logger.debug(f"获取配置信息：{self.media_profile}")
@@ -199,6 +215,7 @@ class OnvifClient(object):
                 auth=HTTPDigestAuth(self.username, self.password),
                 timeout=timeout,
             )
+            response.raise_for_status()
             timings[stage_name] = time.perf_counter() - stage_started
 
             stage_name = "保存快照"
@@ -241,6 +258,7 @@ class OnvifClient(object):
             auth=HTTPDigestAuth(self.username, self.password),
             timeout=(5, 10),
         )
+        response.raise_for_status()
         with open(file_path, 'wb') as f:
             f.write(response.content)
 
@@ -272,11 +290,6 @@ class OnvifClient(object):
                 url = url.replace('rtsp://', f'rtsp://{credentials}', 1)
             result.append(url)
         return result
-        # url示例 rtsp://192.168.1.176:554/cam/realmonitor?channel=1&subtype=0&unicast=true&proto=Onvif
-
-        if url.startswith("rtsp://"):
-            url_suffix = url[7:]
-            url = "rtsp://%s:%s@%s" % (self.username, self.password, url_suffix)
 
 
     def get_rtsp(self):
@@ -292,7 +305,11 @@ class OnvifClient(object):
             obj.ProfileToken = profile.token
             res_uri = self.media.GetStreamUri(obj)['Uri']
             if 'rtsp://' in res_uri and '@' not in res_uri:
-                res_uri = res_uri.replace('rtsp://', 'rtsp://%s:%s@' % (self.username, self.password))
+                credentials = (
+                    f"{quote(self.username, safe='')}:"
+                    f"{quote(self.password, safe='')}@"
+                )
+                res_uri = res_uri.replace('rtsp://', f'rtsp://{credentials}', 1)
             result.append({
                 'source': profile.VideoSourceConfiguration.SourceToken,
                 'node': profile.PTZConfiguration.NodeToken if profile.PTZConfiguration is not None else None,
@@ -345,8 +362,9 @@ class OnvifClient(object):
 
     def GetVideoSourceConfigurations(self):
         """
-
-        Returns:
+        获取视频源配置
+        参考文档：https://www.onvif.org/onvif/ver10/media/wsdl/media.wsdl#op.GetVideoSourceConfigurations
+        @return:
 
         """
         return self.media.GetVideoSourceConfigurations()
@@ -355,20 +373,26 @@ class OnvifClient(object):
         return self.media.GetVideoEncoderConfigurations()
 
     def GetProfiles(self):
+        """
+        获取配置文件信息
+        """
         return self.media.GetProfiles()
 
     def GetOSDs(self):
         """
-
-        Returns:
+        获取OSD信息
+        参考文档：https://www.onvif.org/onvif/ver10/media/wsdl/media.wsdl#op.GetOSDs
+        通过media.GetOSDs()获取的结果是一个列表，每个元素都是一个字典，包含了OSD的详细信息。每个字典中可能包含以下键：
+        - 'Token': OSD的唯一标识符。
+        - 'TextString': OSD的文本内容。
+        @return:
 
         """
         return self.media.GetOSDs()
 
     def GetOSD(self):
         """
-        返回osd
-        @return:
+        GetOSD() 当前只返回第一个普通文本，不会返回所有 OSD 文本
         """
         osds = self.media.GetOSDs()
         for item in osds:
@@ -384,7 +408,7 @@ class OnvifClient(object):
                     logger.debug(f' 这是时间的osd TextString中Type值为：{text_string_value["Type"]}')
 
             else:
-                print("'TextString' 键不存在于当前字典中")
+                logger.warning(f"'TextString' 键不存在于当前字典中: {item}")
 
     def SetVideoEncoderConfiguration(self, ratio=(1920, 1080), Encoding='H264', bitrate=2044, fps=30, gop=50):
 
@@ -414,36 +438,42 @@ class OnvifClient(object):
         )
 
 
+def main():
+    parser = argparse.ArgumentParser(description="测试 ONVIF 连接、快照和 RTSP 地址")
+    parser.add_argument("--ip", required=True, help="摄像机 IP 地址")
+    parser.add_argument("--port", type=int, default=80, help="ONVIF端口，默认80")
+    parser.add_argument("--username", default="admin", help="用户名，默认admin")
+    parser.add_argument("--password", default="admin", help="密码，默认admin")
+    parser.add_argument("--snapshot-dir", help="快照保存目录；不指定时使用脚本目录下的日期目录")
+    parser.add_argument("--no-snapshot", action="store_true", help="仅查询 RTSP 地址，不抓取快照")
+    args = parser.parse_args()
+
+    setup_logging()
+
+    try:
+        client = OnvifClient(
+            ip=args.ip,
+            port=args.port,
+            username=args.username,
+            password=args.password,
+        )
+
+        if not args.no_snapshot:
+            snapshot_path = client.Snapshot(file_dir=args.snapshot_dir)
+            if snapshot_path:
+                logger.info("快照保存成功：%s", snapshot_path)
+            else:
+                logger.error("快照抓取失败")
+
+        stream_uris = client.GetStreamUri()
+        for stream_uri in stream_uris:
+            logger.info("RTSP地址：%s", stream_uri)
+    except Exception as exc:
+        logger.exception("ONVIF 测试失败：%s", exc)
+        return 1
+
+    return 0
+
+
 if __name__ == '__main__':
-    # Onvif对象
-    client = OnvifClient(ip='192.168.1.123', username='admin', password='shiji123')
-
-    # 截图
-    # root_dir = os.path.dirname(os.path.abspath(__file__))
-    client.Snapshot()
-
-    # print(client.getFilePath())
-    # profiles = client.GetProfiles()
-
-    # print('测试获取osd')
-    # osds = client.GetOSDs()
-    # # logger.debug(f'osd:{osds}')
-    # osd = client.GetOSD()
-    # if osd:
-    #     logger.debug(f"osd:{osd}")
-
-    # info = client.GetDeviceInformation()
-    # logger.debug(f"测试硬件信息:{info}")
-
-    streamUri = client.GetStreamUri()
-    logger.debug(f"rtsp 地址 GetStreamUri:{streamUri}")
-
-    # videoSourceConfig = client.GetVideoSourceConfigurations()
-    #
-    # encoderConfig1 = client.GetVideoEncoderConfigurations()
-    # client.SetVideoEncoderConfiguration()
-    # encoderConfig2 = client.GetVideoEncoderConfigurations()
-
-    # test_client(client)
-
-    # print("end")
+    raise SystemExit(main())
