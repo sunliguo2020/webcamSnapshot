@@ -29,12 +29,14 @@ RETRY_ONVIF_TIMEOUT = (10, 20)
 def batch_capture_computer_cameras(folder_path=None,
                                    is_water_mark=True,
                                    max_index=3,
-                                   watermark_style=None):
+                                   watermark_style=None,
+                                   progress_callback=None):
     """
     电脑所有可用摄像头批量截图
     @param folder_path: 统一保存文件夹路径
     @param is_water_mark: 是否添加水印
     @param max_index: 最大摄像头索引
+    @param progress_callback: 每检查一个索引后接收（已检查数、成功数、总索引数）
     @return: dict 键：摄像头索引，值：截图结果（status, file_path/error_msg）
     """
     capture_results = {}
@@ -57,6 +59,13 @@ def batch_capture_computer_cameras(folder_path=None,
             capture_results[cam_index] = result
         else:
             logger.debug(f"摄像头{cam_index}不可用:{info}")
+
+        if progress_callback is not None:
+            progress_callback(
+                cam_index + 1,
+                len(capture_results),
+                max_index,
+            )
 
     if not found_camera:
         logger.warning("未检测到可用电脑摄像头")
@@ -206,6 +215,7 @@ def _capture_camera_records(
     is_water_mark=True,
     max_workers=DEFAULT_MAX_WORKERS,
     watermark_style=None,
+    progress_callback=None,
 ):
     """Capture parsed camera records with bounded concurrency."""
     batch_started = time.perf_counter()
@@ -228,6 +238,8 @@ def _capture_camera_records(
     }
 
     statistics['total'] = len(cameras)
+    if progress_callback is not None:
+        progress_callback(0, 0, statistics['total'])
     if not cameras:
         statistics['errors'].append("CSV 中没有有效的摄像头记录")
         statistics['timing']['total_seconds'] = (
@@ -237,6 +249,22 @@ def _capture_camera_records(
         return [], statistics
 
     results = [None] * len(cameras)
+    completed_indices = set()
+    progress_counts = [0, 0]
+
+    def report_progress(result_index):
+        if (
+            progress_callback is None
+            or result_index in completed_indices
+        ):
+            return
+        completed_indices.add(result_index)
+        if results[result_index][0] == 1:
+            progress_counts[0] += 1
+        else:
+            progress_counts[1] += 1
+        progress_callback(*progress_counts, len(cameras))
+
     worker_count = max(1, min(int(max_workers), len(cameras)))
     statistics['timing']['worker_count'] = worker_count
     capture_started = time.perf_counter()
@@ -282,6 +310,7 @@ def _capture_camera_records(
                 phase_counts[phase] = phase_counts.get(phase, 0) + 1
             if status == 1:
                 logger.info("截图成功 IP: %s", ip)
+                report_progress(result_index)
             else:
                 logger.info("首次截图失败，待重试 IP: %s - %s", ip, info)
     failed_indices = [
@@ -327,6 +356,7 @@ def _capture_camera_records(
                     logger.exception("二次截图任务异常 IP: %s", ip)
 
                 results[result_index] = (status, info)
+                report_progress(result_index)
                 if camera_elapsed:
                     statistics['timing']['camera_seconds'].append(
                         camera_elapsed
@@ -441,6 +471,7 @@ def capture_cameras(
     is_water_mark=True,
     max_workers=DEFAULT_MAX_WORKERS,
     watermark_style=None,
+    progress_callback=None,
 ):
     """Capture already-parsed CSV records using the shared batch pipeline."""
     if camera_type not in {'hik', 'dahua', 'onvif'}:
@@ -453,6 +484,7 @@ def capture_cameras(
         is_water_mark=is_water_mark,
         max_workers=max_workers,
         watermark_style=watermark_style,
+        progress_callback=progress_callback,
     )
 
 
@@ -496,6 +528,7 @@ def capture_hikvision_recorder_channels(
     is_water_mark=True,
     max_workers=1,
     watermark_style=None,
+    progress_callback=None,
 ):
     """Capture recorder channels sequentially using OpenCV's default RTSP transport."""
     return _capture_camera_records(
@@ -506,6 +539,7 @@ def capture_hikvision_recorder_channels(
         is_water_mark=is_water_mark,
         max_workers=max_workers,
         watermark_style=watermark_style,
+        progress_callback=progress_callback,
     )
 
 

@@ -49,7 +49,7 @@ class CameraSnapshotApp:
     """摄像头批量截图图形界面主类"""
 
     WINDOW_TITLE = "网络摄像头截图小工具"
-    WINDOW_GEOMETRY = "500x680+200+40"
+    WINDOW_GEOMETRY = "500x710+200+40"
     CAMERA_TYPES = ("海康", "海康录像机", "大华", "onvif", "电脑")
 
     # 字体定义
@@ -96,6 +96,11 @@ class CameraSnapshotApp:
         self.recorder_ip = tk.StringVar()
         self.recorder_password = tk.StringVar()
         self.capture_running = False
+        self.capture_error = False
+        self.progress_mode = "network"
+        self.capture_progress = (0, 0, 0)
+        self.computer_progress = (0, 0, 0)
+        self.status_text = tk.StringVar(value="就绪")
 
         # 控件引用
         self.csv_entry = None
@@ -490,7 +495,7 @@ class CameraSnapshotApp:
         # ==================== 日志区域（在底部） ====================
         log_frame = tk.Frame(self.root, bg=self.COLOR_FRAME_BG,
                              relief="solid", bd=1)
-        log_frame.pack(fill="both", expand=True, padx=10, pady=(5, 10))
+        log_frame.pack(fill="both", expand=True, padx=10, pady=(5, 5))
 
         # 日志标题
         tk.Label(
@@ -502,6 +507,22 @@ class CameraSnapshotApp:
         self.console = LogWidget(log_frame)
         self.console.scrolled_text.pack(fill="both", expand=True,
                                         padx=8, pady=(3, 8))
+
+        self.status_bar = tk.Frame(
+            self.root,
+            bg=self.COLOR_BG,
+            relief="sunken",
+            bd=1,
+        )
+        self.status_bar.pack(fill="x", padx=10, pady=(0, 7))
+        tk.Label(
+            self.status_bar,
+            textvariable=self.status_text,
+            font=("微软雅黑", 9),
+            bg=self.COLOR_BG,
+            fg="#555555",
+            anchor="w",
+        ).pack(fill="x", padx=8, pady=4)
 
     # ====================== 事件回调 ======================
 
@@ -638,6 +659,7 @@ class CameraSnapshotApp:
 
             # 校验摄像头类型
             if not client_type:
+                self.capture_error = True
                 gui_queue.put(("show_warning", ("提示", "请选择摄像头类型")))
                 return
 
@@ -741,6 +763,7 @@ class CameraSnapshotApp:
                     folder_path=self.save_dir,
                     is_water_mark=watermark_flag,
                     watermark_style=config["watermark_style"],
+                    progress_callback=self._queue_computer_progress,
                 )
                 logger.info(f"电脑多摄像头批量截图结果：{result}")
                 for cam_index, (status, file_path) in result.items():
@@ -762,6 +785,7 @@ class CameraSnapshotApp:
                     folder_path=self.save_dir,
                     is_water_mark=watermark_flag,
                     watermark_style=config["watermark_style"],
+                    progress_callback=self._queue_capture_progress,
                 )
             elif client_type == '海康':
                 result, statistics = capture_cameras(
@@ -771,6 +795,7 @@ class CameraSnapshotApp:
                     is_water_mark=watermark_flag,
                     folder_path=self.save_dir,
                     watermark_style=config["watermark_style"],
+                    progress_callback=self._queue_capture_progress,
                 )
             elif client_type == '大华':
                 result, statistics = capture_cameras(
@@ -780,6 +805,7 @@ class CameraSnapshotApp:
                     is_water_mark=watermark_flag,
                     folder_path=self.save_dir,
                     watermark_style=config["watermark_style"],
+                    progress_callback=self._queue_capture_progress,
                 )
             elif client_type == 'onvif':
                 result, statistics = capture_cameras(
@@ -789,6 +815,7 @@ class CameraSnapshotApp:
                     is_water_mark=watermark_flag,
                     folder_path=self.save_dir,
                     watermark_style=config["watermark_style"],
+                    progress_callback=self._queue_capture_progress,
                 )
 
             if client_type != '电脑':
@@ -809,6 +836,7 @@ class CameraSnapshotApp:
                     gui_queue.put(("show_info", ("截图完成", summary)))
 
         except Exception as e:
+            self.capture_error = True
             logger.error(f"截图任务异常:{str(e)}")
             gui_queue.put(("show_error", ("错误", str(e))))
         finally:
@@ -832,6 +860,56 @@ class CameraSnapshotApp:
         """在 GUI 线程恢复截图控件"""
         self.capture_running = False
         self._restore_widgets()
+        if self.progress_mode == "computer":
+            checked, successes, total = self.computer_progress
+            status = "本地摄像头检测异常" if self.capture_error else "本地摄像头检测完成"
+            self.status_text.set(
+                f"{status} | 已检查 {checked}/{total} | 成功截图 {successes}"
+            )
+        else:
+            successes, failures, total = self.capture_progress
+            remaining = max(0, total - successes - failures)
+            status = "截图任务异常" if self.capture_error else "截图完成"
+            self.status_text.set(
+                f"{status} | 成功 {successes} | 失败 {failures} | "
+                f"剩余 {remaining}（共 {total}）"
+            )
+
+    def _queue_capture_progress(self, successes, failures, total):
+        """将批量截图进度更新投递到 GUI 主线程"""
+        gui_queue.put((
+            "call",
+            (lambda: self._update_capture_progress(
+                successes, failures, total
+            ),),
+        ))
+
+    def _update_capture_progress(self, successes, failures, total):
+        """在 GUI 主线程更新网络摄像头截图进度"""
+        self.capture_progress = (successes, failures, total)
+        remaining = max(0, total - successes - failures)
+        self.status_text.set(
+            f"正在截图 | 成功 {successes} | 失败 {failures} | "
+            f"剩余 {remaining}（共 {total}）"
+        )
+
+    def _queue_computer_progress(self, checked, successes, total):
+        """将本地摄像头扫描进度投递到 GUI 主线程"""
+        gui_queue.put((
+            "call",
+            (lambda: self._update_computer_progress(
+                checked, successes, total
+            ),),
+        ))
+
+    def _update_computer_progress(self, checked, successes, total):
+        """在 GUI 主线程更新本地摄像头扫描进度"""
+        self.computer_progress = (checked, successes, total)
+        remaining = max(0, total - checked)
+        self.status_text.set(
+            f"正在检测本地摄像头 | 已检查 {checked}/{total} | "
+            f"成功截图 {successes} | 待检查 {remaining}"
+        )
 
     def _run_capture_thread(self):
         """在子线程中启动截图"""
@@ -841,6 +919,17 @@ class CameraSnapshotApp:
 
         config = self._get_capture_config()
         self.capture_running = True
+        self.capture_error = False
+        self.progress_mode = (
+            "computer" if config["client_type"] == "电脑" else "network"
+        )
+        self.capture_progress = (0, 0, 0)
+        self.computer_progress = (0, 0, 0)
+        self.status_text.set(
+            "正在检测本地摄像头..."
+            if self.progress_mode == "computer"
+            else "正在准备截图..."
+        )
         self._disable_widgets()
         self.console.clear_log()
         pause_event.set()
