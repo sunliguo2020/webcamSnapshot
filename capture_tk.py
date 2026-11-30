@@ -107,11 +107,69 @@ class CameraSnapshotApp:
         self.console = None
         self.numberChosen = None
 
+        self._create_menu()
+
         # 创建 GUI 控件
         self._create_widgets()
 
         # 启动 GUI 队列轮询
         self.root.after(100, lambda: poll_gui_queue(self.root))
+
+    def _create_menu(self):
+        """创建应用程序菜单栏"""
+        menu_bar = tk.Menu(self.root)
+
+        self.file_menu = tk.Menu(menu_bar, tearoff=False)
+        self.file_menu.add_command(
+            label="选择 CSV 文件...",
+            command=self._select_file,
+        )
+        self.file_menu.add_command(
+            label="预览 CSV",
+            command=self._preview_csv,
+        )
+        self.file_menu.add_separator()
+        self.file_menu.add_command(
+            label="打开截图目录",
+            command=lambda: open_folder(self.save_dir, logger, gui_queue),
+            state=DISABLED,
+        )
+        self.file_menu.add_separator()
+        self.file_menu.add_command(
+            label="退出",
+            command=self.root.destroy,
+        )
+        menu_bar.add_cascade(label="文件", menu=self.file_menu)
+
+        tools_menu = tk.Menu(menu_bar, tearoff=False)
+        tools_menu.add_checkbutton(
+            label="添加水印",
+            variable=self.watermark_var,
+        )
+        tools_menu.add_command(
+            label="水印样式...",
+            command=self._open_watermark_settings,
+        )
+        tools_menu.add_separator()
+        tools_menu.add_command(
+            label="清空运行日志",
+            command=lambda: self.console.clear_log() if self.console else None,
+        )
+        menu_bar.add_cascade(label="工具", menu=tools_menu)
+
+        help_menu = tk.Menu(menu_bar, tearoff=False)
+        help_menu.add_command(label="关于", command=self._show_about)
+        menu_bar.add_cascade(label="帮助", menu=help_menu)
+
+        self.root.configure(menu=menu_bar)
+
+    def _show_about(self):
+        """显示程序简介"""
+        messagebox.showinfo(
+            "关于",
+            f"{self.WINDOW_TITLE}\n支持海康、大华、ONVIF 和电脑摄像头截图。",
+            parent=self.root,
+        )
 
     # ====================== 辅助方法 ======================
 
@@ -490,10 +548,14 @@ class CameraSnapshotApp:
             self.csv_entry['state'] = 'disabled'
             self.csv_button['state'] = DISABLED
             self.preview_button['state'] = DISABLED
+            self.file_menu.entryconfigure("选择 CSV 文件...", state=DISABLED)
+            self.file_menu.entryconfigure("预览 CSV", state=DISABLED)
         else:
             self.csv_entry['state'] = NORMAL
             self.csv_button['state'] = NORMAL
             self.preview_button['state'] = NORMAL
+            self.file_menu.entryconfigure("选择 CSV 文件...", state=NORMAL)
+            self.file_menu.entryconfigure("预览 CSV", state=NORMAL)
 
     def _select_file(self):
         """选择单个CSV文件"""
@@ -528,6 +590,7 @@ class CameraSnapshotApp:
         self.pause_button.config(state=NORMAL)
         if self.numberChosen.get() != "电脑":
             self.csv_button.config(state=DISABLED)
+            self.file_menu.entryconfigure("选择 CSV 文件...", state=DISABLED)
             # 预览按钮保持可用
 
     def _restore_widgets(self):
@@ -536,6 +599,12 @@ class CameraSnapshotApp:
         self.pause_button.config(state=DISABLED, text='⏸ 暂停', bg="#F0AD4E")
         if self.numberChosen.get() != "电脑":
             self.csv_button.config(state=NORMAL)
+            self.preview_button.config(state=NORMAL)
+        csv_state = (
+            DISABLED if self.numberChosen.get() == "电脑" else NORMAL
+        )
+        self.file_menu.entryconfigure("选择 CSV 文件...", state=csv_state)
+        self.file_menu.entryconfigure("预览 CSV", state=csv_state)
 
     def _get_capture_config(self):
         """获取截图配置"""
@@ -757,6 +826,7 @@ class CameraSnapshotApp:
         self.open_button.configure(
             command=lambda: open_folder(save_dir, logger, gui_queue)
         )
+        self.file_menu.entryconfigure("打开截图目录", state=NORMAL)
 
     def _finish_capture(self):
         """在 GUI 线程恢复截图控件"""
