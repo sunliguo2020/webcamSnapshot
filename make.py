@@ -12,6 +12,8 @@ import tempfile
 from datetime import datetime
 from importlib.util import find_spec
 
+from utils.build_info import APP_VERSION
+
 project_dir = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -46,6 +48,7 @@ with tempfile.TemporaryDirectory(prefix="webcamSnapshot-build-") as build_dir:
     with open(build_info_path, "w", encoding="utf-8") as build_info_file:
         json.dump(
             {
+                "version": APP_VERSION,
                 "build_time": build_started_at.isoformat(
                     sep=" ", timespec="seconds"
                 ),

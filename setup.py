@@ -7,8 +7,6 @@
 from setuptools import setup, find_packages
 
 setup(
-    name='camera',
-    version='0.1.0',
     packages=find_packages(),
     url='https://github.com/sunliguo/camera',
     license='MIT',
@@ -26,7 +24,8 @@ setup(
         'tensorflow-estimator',
         'tensorflow-probability',
         'tensorflow-datasets',
-        'tensorflow-estimator', ],
+        'tensorflow-estimator',
+        'tomli; python_version < "3.11"', ],
     entry_points={
         "console_scripts": [
             "camera=camera.__main__:main",
