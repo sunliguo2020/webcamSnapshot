@@ -4,10 +4,12 @@
 @Created on: 2023-06-16 12:14
 图形界面生成exe文件
 """
+import json
 import os
 import subprocess
 import sys
-import time
+import tempfile
+from datetime import datetime
 from importlib.util import find_spec
 
 project_dir = os.path.dirname(os.path.abspath(__file__))
@@ -37,28 +39,44 @@ def select_build_mode():
 
 
 build_option, build_suffix = select_build_mode()
+build_started_at = datetime.now().astimezone()
 
-subprocess.run(
-    [
-        sys.executable,
-        "-m",
-        "PyInstaller",
-        "--clean",
-        "--noconfirm",
-        build_option,
-        "--noupx",
-        "-w",
-        "-i",
-        os.path.join(project_dir, "cam_capture.ico"),
-        "--paths",
-        project_dir,
-        "-n",
-        (
-            f'摄像头批量截图_'
-            f'{time.strftime("%Y%m%d", time.localtime())}_{build_suffix}'
-        ),
-        os.path.join(project_dir, "main.py"),
-    ],
-    cwd=project_dir,
-    check=True,
-)
+with tempfile.TemporaryDirectory(prefix="webcamSnapshot-build-") as build_dir:
+    build_info_path = os.path.join(build_dir, "build_info.json")
+    with open(build_info_path, "w", encoding="utf-8") as build_info_file:
+        json.dump(
+            {
+                "build_time": build_started_at.isoformat(
+                    sep=" ", timespec="seconds"
+                ),
+            },
+            build_info_file,
+            ensure_ascii=False,
+        )
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "PyInstaller",
+            "--clean",
+            "--noconfirm",
+            build_option,
+            "--noupx",
+            "-w",
+            "-i",
+            os.path.join(project_dir, "cam_capture.ico"),
+            "--paths",
+            project_dir,
+            "--add-data",
+            f"{build_info_path}{os.pathsep}.",
+            "-n",
+            (
+                f'摄像头批量截图_'
+                f'{build_started_at.strftime("%Y%m%d")}_{build_suffix}'
+            ),
+            os.path.join(project_dir, "main.py"),
+        ],
+        cwd=project_dir,
+        check=True,
+    )

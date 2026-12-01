@@ -25,6 +25,7 @@ from utils.capture_pool import (
     expand_hikvision_channel_numbers,
     expand_hikvision_channels,
 )
+from utils.build_info import APP_VERSION, get_build_time
 from utils.hikvision_device_info import (
     get_hikvision_streaming_channel_numbers,
 )
@@ -172,7 +173,10 @@ class CameraSnapshotApp:
         """显示程序简介"""
         messagebox.showinfo(
             "关于",
-            f"{self.WINDOW_TITLE}\n支持海康、大华、ONVIF 和电脑摄像头截图。",
+            f"{self.WINDOW_TITLE}\n"
+            f"版本：v{APP_VERSION}\n"
+            f"编译时间：{get_build_time()}\n"
+            "支持海康、大华、ONVIF 和电脑摄像头截图。",
             parent=self.root,
         )
 
