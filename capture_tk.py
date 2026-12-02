@@ -28,7 +28,9 @@ from utils.capture_pool import (
 from utils.build_info import APP_VERSION, get_build_time
 from utils.hikvision_device_info import (
     get_hikvision_streaming_channel_numbers,
+    get_hikvision_device_info,
 )
+from utils.dahua_device_info import get_dahua_device_info
 from utils.log_config import setup_logging
 from utils.log_utils import (
     LogWidget,
@@ -97,6 +99,7 @@ class CameraSnapshotApp:
         self.recorder_ip = tk.StringVar()
         self.recorder_password = tk.StringVar()
         self.capture_running = False
+        self.device_info_running = False
         self.capture_error = False
         self.progress_mode = "network"
         self.capture_progress = (0, 0, 0)
@@ -108,6 +111,8 @@ class CameraSnapshotApp:
         self.csv_button = None
         self.preview_button = None
         self.capture_button = None
+        self.device_info_button = None
+        self.recorder_device_info_button = None
         self.pause_button = None
         self.open_button = None
         self.console = None
@@ -324,6 +329,20 @@ class CameraSnapshotApp:
             self.recorder_frame, textvariable=self.recorder_password,
             font=("微软雅黑", 9), width=16, relief="solid", bd=1, show="*"
         ).pack(side="left")
+        self.recorder_device_info_button = tk.Button(
+            self.recorder_frame,
+            text="设备信息",
+            command=self._query_recorder_device_info,
+            font=self.FONT_BUTTON,
+            bg="#5BC0DE",
+            fg="white",
+            relief="flat",
+            bd=0,
+            cursor="hand2",
+            padx=8,
+            pady=2,
+        )
+        self.recorder_device_info_button.pack(side="left", padx=(8, 0))
 
         # 水印复选框
         watermark_check = tk.Checkbutton(
@@ -429,6 +448,20 @@ class CameraSnapshotApp:
             relief="flat", bd=0, cursor="hand2",
             padx=10, pady=2
         ).pack(side="left", padx=(10, 0))
+        self.device_info_button = tk.Button(
+            temp_frame,
+            text="设备信息",
+            command=self._query_temporary_device_info,
+            font=self.FONT_BUTTON,
+            bg="#5BC0DE",
+            fg="white",
+            relief="flat",
+            bd=0,
+            cursor="hand2",
+            padx=8,
+            pady=2,
+        )
+        self.device_info_button.pack(side="left", padx=(5, 0))
 
         # ---- 分隔线 ----
         self.action_separator = ttk.Separator(
@@ -581,6 +614,117 @@ class CameraSnapshotApp:
             self.preview_button['state'] = NORMAL
             self.file_menu.entryconfigure("选择 CSV 文件...", state=NORMAL)
             self.file_menu.entryconfigure("预览 CSV", state=NORMAL)
+        self._update_device_info_buttons()
+
+    def _query_temporary_device_info(self):
+        """查询临时截图区域填写的摄像头设备信息"""
+        self._start_device_info_query(
+            self.temp_ip.get(),
+            self.temp_password.get(),
+            self.numberChosen.get(),
+        )
+
+    def _query_recorder_device_info(self):
+        """查询录像机输入区域填写的设备信息"""
+        self._start_device_info_query(
+            self.recorder_ip.get(),
+            self.recorder_password.get(),
+            "海康",
+        )
+
+    def _start_device_info_query(self, ip, password, camera_type):
+        """在后台读取设备信息，避免网络请求阻塞界面"""
+        ip = ip.strip()
+        if not is_ipv4(ip):
+            messagebox.showwarning(
+                "提示", "请输入有效的摄像头 IPv4 地址", parent=self.root
+            )
+            return
+        if not password:
+            messagebox.showwarning(
+                "提示", "请输入摄像头密码", parent=self.root
+            )
+            return
+        if camera_type not in ("海康", "海康录像机", "大华"):
+            messagebox.showwarning(
+                "提示",
+                "设备信息查询目前支持海康和大华摄像头",
+                parent=self.root,
+            )
+            return
+        if self.device_info_running:
+            return
+
+        self.device_info_running = True
+        self._update_device_info_buttons()
+        logger.info("开始查询设备信息 IP=%s 类型=%s", ip, camera_type)
+
+        def query():
+            try:
+                if camera_type == "大华":
+                    info = get_dahua_device_info(ip, "admin", password)
+                else:
+                    info = get_hikvision_device_info(ip, "admin", password)
+                if not any(info.values()):
+                    raise ValueError(
+                        "设备未返回型号、序列号或 MAC 地址，请检查设备地址和账号密码。"
+                    )
+                gui_queue.put((
+                    "call",
+                    (lambda: self._finish_device_info_query(ip, info),),
+                ))
+            except Exception as error:
+                logger.exception("查询设备信息失败 IP=%s", ip)
+                error_message = str(error)
+                gui_queue.put((
+                    "call",
+                    (lambda: self._finish_device_info_query(
+                        ip, error=error_message
+                    ),),
+                ))
+
+        threading.Thread(target=query, daemon=True).start()
+
+    def _finish_device_info_query(self, ip, info=None, error=None):
+        """在 GUI 主线程展示查询结果并恢复按钮"""
+        self.device_info_running = False
+        self._update_device_info_buttons()
+        if error:
+            messagebox.showerror(
+                "设备信息查询失败", error, parent=self.root
+            )
+            return
+
+        labels = (
+            ("型号", "model"),
+            ("序列号", "serial_number"),
+            ("MAC 地址", "mac"),
+        )
+        details = "\n".join(
+            f"{label}：{(info or {}).get(key) or '未获取到'}"
+            for label, key in labels
+        )
+        messagebox.showinfo(
+            f"设备信息 - {ip}", details, parent=self.root
+        )
+
+    def _update_device_info_buttons(self):
+        """根据摄像头类型和查询状态更新设备信息按钮"""
+        if not self.device_info_button or not self.recorder_device_info_button:
+            return
+        if self.device_info_running:
+            self.device_info_button.config(state=DISABLED)
+            self.recorder_device_info_button.config(state=DISABLED)
+            return
+        supported_types = ("海康", "海康录像机", "大华")
+        self.device_info_button.config(
+            state=(
+                NORMAL
+                if self.numberChosen.get() in supported_types
+                else DISABLED
+            )
+        )
+        self.recorder_device_info_button.config(state=NORMAL)
 
     def _select_file(self):
         """选择单个CSV文件"""

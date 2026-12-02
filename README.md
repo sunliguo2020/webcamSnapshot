@@ -18,6 +18,7 @@
 - 配置水印文字、字体、字号、颜色、描边和位置
 - 批量截图期间可暂停或继续
 - 在界面中查看运行日志
+- 在截图界面查询海康、大华摄像头及海康录像机的型号、序列号和 MAC 地址
 - 查看任务结果，并打开截图目录
 - 通过菜单栏访问 CSV 操作、截图目录、水印设置和日志清理
 - 在“帮助 → 关于”中查看应用版本和打包编译时间
@@ -36,6 +37,7 @@ python -m utils.hikvision_device_info 192.168.1.100 --username admin --port 80
 ```
 
 `--username` 默认是 `admin`，`--port` 默认是 `80`。脚本使用海康 ISAPI 接口，只读取设备信息。
+截图界面的“设备信息”按钮使用对应输入区的 IP 和密码，按 `admin` 用户及 HTTP 端口 `80` 查询设备信息；查询在后台执行，结果显示在弹窗中。
 
 在截图界面选择“海康录像机”后，无需 CSV，输入一台录像机的 IP 和密码。程序会通过 ISAPI `/ISAPI/Streaming/channels` 自动发现已配置的流通道，界面中的起止号（默认 1–64）用于筛选本次要采集的通道；若设备不支持通道查询，则记录警告并按手动范围采集。各通道串行截图，优先使用 ISAPI JPEG 快照（HTTP 管理端口默认 80），失败时回退到 OpenCV 默认 RTSP 方式。ISAPI 快照地址为 `/ISAPI/Streaming/channels/{通道号}01/picture`，RTSP 地址为 `Streaming/Channels/{通道号}01`。文件名格式为 `IP_hik_channel通道号_时间戳.jpg`。
 
