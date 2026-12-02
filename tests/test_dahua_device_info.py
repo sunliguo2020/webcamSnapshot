@@ -6,7 +6,11 @@ import numpy as np
 from requests.auth import HTTPBasicAuth, HTTPDigestAuth
 
 from lib.Camera.base import Camera, _load_chinese_font
-from utils.dahua_device_info import _request_text, get_dahua_device_info
+from utils.dahua_device_info import (
+    DahuaAccountLockedError,
+    _request_text,
+    get_dahua_device_info,
+)
 from utils.watermark import normalize_watermark_style
 
 
@@ -91,6 +95,43 @@ class DahuaDeviceInfoTests(unittest.TestCase):
         self.assertEqual(result, "type=IPC-TEST")
         self.assertIsInstance(get.call_args_list[0].kwargs["auth"], HTTPDigestAuth)
         self.assertIsInstance(get.call_args_list[1].kwargs["auth"], HTTPBasicAuth)
+
+    @patch("utils.dahua_device_info.requests.get")
+    def test_identifies_locked_account_from_device_response(self, get):
+        get.return_value = response_with_text(
+            "Error: user account has been locked", status_code=401
+        )
+
+        with self.assertRaisesRegex(DahuaAccountLockedError, "账号已锁定"):
+            _request_text(
+                "192.0.2.12", 80, "/cgi-bin/magicBox.cgi",
+                {"action": "getSystemInfo"}, "admin", "secret",
+            )
+
+        get.assert_called_once()
+
+    @patch("utils.dahua_device_info.requests.get")
+    def test_device_info_query_stops_after_locked_account_response(self, get):
+        get.return_value = response_with_text(
+            "账号已被锁定", status_code=403
+        )
+
+        with self.assertRaises(DahuaAccountLockedError):
+            get_dahua_device_info("192.0.2.12", "admin", "secret")
+
+        get.assert_called_once()
+
+    @patch("utils.dahua_device_info.requests.get")
+    def test_auth_failure_suggests_account_lock_without_claiming_it(self, get):
+        get.return_value = response_with_text("", status_code=401)
+
+        with self.assertRaisesRegex(
+            PermissionError, "可能是密码错误或账号已锁定"
+        ) as context:
+            get_dahua_device_info("192.0.2.12", "admin", "secret")
+
+        self.assertNotIsInstance(context.exception, DahuaAccountLockedError)
+        self.assertEqual(get.call_count, 2)
 
     @patch("lib.Camera.base.cv2.putText")
     @patch("lib.Camera.base.get_dahua_device_info")

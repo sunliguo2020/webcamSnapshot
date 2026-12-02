@@ -11,6 +11,39 @@ logger = logging.getLogger("camera_logger")
 REQUEST_TIMEOUT = (2, 4)
 
 
+class DahuaAccountLockedError(PermissionError):
+    """Raised when a Dahua response explicitly reports a locked account."""
+
+
+def _response_reports_locked_account(response):
+    details = " ".join(
+        [response.text, *response.headers.values()]
+    ).lower()
+    english_patterns = (
+        r"\b(account|user)\b.{0,40}\blocked\b",
+        r"\blocked\b.{0,40}\b(account|user)\b",
+        r"(too many|excessive).{0,40}(login|authentication).{0,40}(attempt|fail)",
+    )
+    chinese_markers = (
+        "账号锁定",
+        "账号已锁定",
+        "账号被锁定",
+        "账号已被锁定",
+        "账户锁定",
+        "账户已锁定",
+        "账户被锁定",
+        "账户已被锁定",
+        "用户锁定",
+        "用户已锁定",
+        "用户被锁定",
+        "用户已被锁定",
+    )
+    return any(
+        re.search(pattern, details, re.IGNORECASE)
+        for pattern in english_patterns
+    ) or any(marker in details for marker in chinese_markers)
+
+
 def _request_text(ip, port, path, params, username, password):
     url = f"http://{ip}:{port}{path}"
     for auth in (
@@ -23,6 +56,13 @@ def _request_text(ip, port, path, params, username, password):
             auth=auth,
             timeout=REQUEST_TIMEOUT,
         )
+        if (
+            response.status_code in (401, 403)
+            and _response_reports_locked_account(response)
+        ):
+            raise DahuaAccountLockedError(
+                "大华设备账号已锁定，请先通过设备网页端确认账号状态后再重试。"
+            )
         if response.status_code == 401:
             continue
         response.raise_for_status()
@@ -30,7 +70,10 @@ def _request_text(ip, port, path, params, username, password):
         if text.lower() in {"error", "failed"}:
             raise ValueError(f"设备接口返回错误：{text}")
         return text
-    raise PermissionError("设备信息接口认证失败")
+    raise PermissionError(
+        "大华设备认证失败（HTTP 401）。可能是密码错误或账号已锁定；"
+        "请通过设备网页端核实账号状态，避免连续重试。"
+    )
 
 
 def _parse_fields(response_text):
@@ -59,7 +102,9 @@ def _read_fields(ip, port, path, params, username, password, label):
         response_text = _request_text(
             ip, port, path, params, username, password
         )
-    except (PermissionError, requests.RequestException, ValueError) as error:
+    except PermissionError:
+        raise
+    except (requests.RequestException, ValueError) as error:
         logger.warning("读取大华设备%s失败 IP=%s：%s", label, ip, error)
         return []
     fields = _parse_fields(response_text)

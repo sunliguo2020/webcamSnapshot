@@ -38,6 +38,7 @@ python -m utils.hikvision_device_info 192.168.1.100 --username admin --port 80
 
 `--username` 默认是 `admin`，`--port` 默认是 `80`。脚本使用海康 ISAPI 接口，只读取设备信息。
 截图界面的“设备信息”按钮使用对应输入区的 IP 和密码，按 `admin` 用户及 HTTP 端口 `80` 查询设备信息；查询在后台执行，结果显示在弹窗中。
+若大华设备的响应明确表示账号锁定，程序会显示锁定提示并停止后续查询；若设备仅返回通用认证失败，无法仅凭 HTTP 401 区分密码错误和账号锁定，程序会提示检查网页端账号状态并避免继续探测。
 
 在截图界面选择“海康录像机”后，无需 CSV，输入一台录像机的 IP 和密码。程序会通过 ISAPI `/ISAPI/Streaming/channels` 自动发现已配置的流通道，界面中的起止号（默认 1–64）用于筛选本次要采集的通道；若设备不支持通道查询，则记录警告并按手动范围采集。各通道串行截图，优先使用 ISAPI JPEG 快照（HTTP 管理端口默认 80），失败时回退到 OpenCV 默认 RTSP 方式。ISAPI 快照地址为 `/ISAPI/Streaming/channels/{通道号}01/picture`，RTSP 地址为 `Streaming/Channels/{通道号}01`。文件名格式为 `IP_hik_channel通道号_时间戳.jpg`。
 
