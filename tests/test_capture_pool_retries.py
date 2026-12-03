@@ -8,6 +8,7 @@ from utils.capture_pool import (
     RETRY_VIDEO_READ_TIMEOUT_MS,
     _capture_camera_records,
     _capture_one_impl,
+    batch_capture_computer_cameras,
 )
 
 
@@ -60,6 +61,7 @@ class CaptureRetryTests(unittest.TestCase):
             (0, "192.0.2.1", 0, "initial failure", 1.0, {}),
             (0, "192.0.2.1", 1, "image.jpg", 2.0, {}),
         ]
+        progress = []
 
         with tempfile.TemporaryDirectory() as folder:
             results, statistics = _capture_camera_records(
@@ -67,6 +69,7 @@ class CaptureRetryTests(unittest.TestCase):
                 "cameras.csv",
                 "hik",
                 folder_path=folder,
+                progress_callback=lambda *counts: progress.append(counts),
             )
 
         self.assertEqual(results, [(1, "image.jpg")])
@@ -75,6 +78,7 @@ class CaptureRetryTests(unittest.TestCase):
         self.assertEqual(statistics["failed_ips"], [])
         self.assertEqual(capture_one.call_count, 2)
         self.assertTrue(capture_one.call_args_list[1][0][-1])
+        self.assertEqual(progress, [(0, 0, 1), (1, 0, 1)])
 
     @patch("utils.capture_pool._capture_one")
     def test_records_failure_only_after_retry_also_fails(self, capture_one):
@@ -82,6 +86,7 @@ class CaptureRetryTests(unittest.TestCase):
             (0, "192.0.2.1", 0, "initial failure", 1.0, {}),
             (0, "192.0.2.1", 0, "retry failure", 2.0, {}),
         ]
+        progress = []
 
         with tempfile.TemporaryDirectory() as folder:
             results, statistics = _capture_camera_records(
@@ -89,6 +94,7 @@ class CaptureRetryTests(unittest.TestCase):
                 "cameras.csv",
                 "hik",
                 folder_path=folder,
+                progress_callback=lambda *counts: progress.append(counts),
             )
             with open(
                 statistics["fail_log_file"], encoding="utf-8-sig"
@@ -100,6 +106,27 @@ class CaptureRetryTests(unittest.TestCase):
         self.assertEqual(statistics["failed"], 1)
         self.assertIn("retry failure", failure_report)
         self.assertNotIn("initial failure", failure_report)
+        self.assertEqual(progress, [(0, 0, 1), (0, 1, 1)])
+
+    @patch("utils.capture_pool.Camera")
+    def test_computer_capture_reports_scan_progress(self, camera_class):
+        camera_class.return_value.capture.side_effect = [
+            (1, "camera-0.jpg"),
+            (0, "camera unavailable"),
+            (1, "camera-2.jpg"),
+        ]
+        progress = []
+
+        results = batch_capture_computer_cameras(
+            max_index=3,
+            progress_callback=lambda *counts: progress.append(counts),
+        )
+
+        self.assertEqual(
+            progress,
+            [(1, 1, 3), (2, 1, 3), (3, 2, 3)],
+        )
+        self.assertEqual(set(results), {0, 2})
 
     @patch("utils.capture_pool._capture_one")
     def test_does_not_retry_successful_camera(self, capture_one):

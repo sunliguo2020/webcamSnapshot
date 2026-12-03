@@ -1,5 +1,6 @@
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import requests
 import numpy as np
@@ -194,6 +195,52 @@ class DahuaDeviceInfoTests(unittest.TestCase):
             np.flatnonzero(np.diff(nonempty_rows) > 2) + 1,
         )
         self.assertEqual(len(row_groups), 3)
+
+    @patch("lib.Camera.base.get_dahua_device_info")
+    def test_capture_fetches_device_info_before_stream_and_reuses_it(
+        self, get_info
+    ):
+        events = []
+        get_info.side_effect = lambda *args, **kwargs: (
+            events.append("device_info")
+            or {
+                "model": "IPC-TEST",
+                "mac": "00:11:22:33:44:55",
+                "serial_number": "SN-123",
+            }
+        )
+        frame = np.zeros((16, 16, 3), dtype=np.uint8)
+        capture = Mock()
+        capture.isOpened.return_value = True
+        capture.read.return_value = (True, frame)
+
+        with tempfile.TemporaryDirectory() as folder:
+            camera = Camera(
+                ip="192.0.2.13",
+                username="admin",
+                password="secret",
+                camera_type="dahua",
+                folder_path=folder,
+                is_water_mark=True,
+                watermark_style={"text": "mac:{mac}"},
+            )
+            with patch.object(camera, "check_camera", return_value=True):
+                with patch.object(
+                    camera,
+                    "_open_video_stream",
+                    side_effect=lambda path: (
+                        events.append("stream"),
+                        capture,
+                    )[1],
+                ):
+                    status, _ = camera.capture()
+
+        self.assertEqual(status, 1)
+        self.assertEqual(events, ["device_info", "stream"])
+        get_info.assert_called_once_with(
+            "192.0.2.13", "admin", "secret", port=80
+        )
+        capture.release.assert_called_once_with()
 
     @patch("lib.Camera.base.cv2.putText")
     def test_chinese_watermark_uses_unicode_renderer(self, put_text):

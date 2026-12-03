@@ -140,6 +140,7 @@ class Camera:
         self.camera_type = camera_type
         self.frame = None
         self.last_timings = {}
+        self._watermark_device_info = None
         # 是否添加水印
         self.is_water_mark = is_water_mark
         self.watermark_style = normalize_watermark_style(watermark_style)
@@ -224,6 +225,7 @@ class Camera:
         timings = {}
         logger.debug("ip:%s开始截图", cam_desc)
         cam = None
+        self._watermark_device_info = None
         try:
             if (
                 self.camera_type != "computer"
@@ -236,6 +238,12 @@ class Camera:
                     return -1, err_msg
                 timings[stage_name] = time.perf_counter() - stage_started
             elif self.camera_type == "computer" or dahua_cgi_snapshot:
+                timings[stage_name] = time.perf_counter() - stage_started
+
+            if self.is_water_mark and self._watermark_uses_device_info():
+                stage_name = "读取水印设备信息"
+                stage_started = time.perf_counter()
+                self._get_watermark_device_info()
                 timings[stage_name] = time.perf_counter() - stage_started
 
             stage_name = "准备截图地址"
@@ -532,6 +540,47 @@ class Camera:
             logger.error(f"检测摄像头 {self.ip} 时发生异常: {str(e)}")
             return False
 
+    def _watermark_uses_device_info(self):
+        if self.camera_type not in {"dahua", "hik"}:
+            return False
+        device_info_fields = {"model", "mac", "serial", "serial_number"}
+        return any(
+            field_name.split(".", 1)[0].split("[", 1)[0]
+            in device_info_fields
+            for _, field_name, _, _ in Formatter().parse(
+                self.watermark_style["text"]
+            )
+            if field_name
+        )
+
+    def _get_watermark_device_info(self):
+        info = getattr(self, "_watermark_device_info", None)
+        if info is not None:
+            return info
+
+        get_device_info = (
+            get_dahua_device_info
+            if self.camera_type == "dahua"
+            else get_hikvision_device_info
+        )
+        try:
+            info = get_device_info(
+                self.ip,
+                self.username,
+                self.password,
+                port=getattr(self, "device_info_port", 80),
+            )
+        except (TypeError, ValueError) as error:
+            logger.warning(
+                "读取设备信息配置失败 IP=%s 类型=%s：%s",
+                self.ip,
+                self.camera_type,
+                error,
+            )
+            info = {}
+        self._watermark_device_info = info
+        return info
+
     def watermark(self):
         """
         按已配置的样式在截图上添加水印。
@@ -561,26 +610,7 @@ class Camera:
             self.camera_type in {"dahua", "hik"}
             and template_fields & device_info_fields
         ):
-            try:
-                get_device_info = (
-                    get_dahua_device_info
-                    if self.camera_type == "dahua"
-                    else get_hikvision_device_info
-                )
-                info = get_device_info(
-                    self.ip,
-                    self.username,
-                    self.password,
-                    port=getattr(self, "device_info_port", 80),
-                )
-            except (TypeError, ValueError) as error:
-                logger.warning(
-                    "读取设备信息配置失败 IP=%s 类型=%s：%s",
-                    self.ip,
-                    self.camera_type,
-                    error,
-                )
-                info = {}
+            info = self._get_watermark_device_info()
             values.update({
                 key: info.get(key) or "N/A"
                 for key in ("model", "mac", "serial_number")
